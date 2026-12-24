@@ -5,6 +5,8 @@ A small web tool to build the artwork of a **Steam Workshop collection** from th
 - **Preview image**: a circle cut into equal slices, one slice per mod (transparent PNG outside the circle).
 - **Banner**: a rectangle cut into equal vertical strips, one strip per mod, with an optional slant (-15° to 15°).
   Default size 1896 × 940 px, the ratio of a collection page frame (948 × 470) at double density: nothing gets cropped.
+  Steam draws the collection title in a dark bar over the top ~16 % of the banner: the preview shows it, and the
+  "Below the title bar" layout starts the images under it (over a plain band) instead of letting the bar cover them.
 
 Both files target **2 MB or less** by default: if a PNG is heavier, it is automatically scaled down until it fits.
 

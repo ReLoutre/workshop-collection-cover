@@ -56,6 +56,9 @@
   input[type=color] { padding: 2px; height: 32px; }
   input[type=range] { padding: 0; border: 0; background: transparent; accent-color: var(--accent); }
   input:focus, select:focus { outline: none; border-color: var(--accent); }
+  label.check span { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; cursor: pointer; }
+  label.check input { width: auto; accent-color: var(--accent); }
+  #topColorRow[hidden] { display: none; }
   .range { display: grid; grid-template-columns: 1fr 64px; gap: 8px; align-items: center; }
 
   .previews { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 20px; align-items: start; }
@@ -123,6 +126,13 @@
         <div class="grid">
           <label>Width (px)<input data-opt="banW" type="number" min="100" max="8000" step="1"></label>
           <label>Height (px)<input data-opt="banH" type="number" min="100" max="8000" step="1"></label>
+          <label class="full">Layout
+            <select data-opt="layout">
+              <option value="overlap">Full height — Steam's title bar covers the top</option>
+              <option value="below">Below the title bar — images start under it</option>
+            </select>
+          </label>
+          <label class="full" id="topColorRow">Top band color (behind the title bar)<input data-opt="topColor" type="color"></label>
           <label class="full">Separator slant (°)
             <span class="range">
               <input data-opt="slant" type="range" min="-15" max="15" step="0.5" aria-label="Separator slant slider">
@@ -130,6 +140,7 @@
             </span>
           </label>
           <label class="full">Max file size (MB, 0 = no limit)<input data-opt="banMaxMo" type="number" min="0" step="0.1"></label>
+          <label class="full check"><span><input data-opt="guide" type="checkbox"> Show Steam's title bar in the preview</span></label>
         </div>
       </fieldset>
       <div class="actions"><button id="reset">Reset to defaults</button></div>
@@ -168,10 +179,12 @@
 const $ = s => document.querySelector(s);
 
 // ---------- Settings ----------
-const DEFAULTS = { bordure: 6, couleur: '#ffffff', taille: 1600, angle: -90, maxMo: 2, banW: 1896, banH: 940, slant: 0, banMaxMo: 2 };
+const DEFAULTS = { bordure: 6, couleur: '#ffffff', taille: 1600, angle: -90, maxMo: 2, banW: 1896, banH: 940, layout: 'overlap', topColor: '#1b1b1b', slant: 0, banMaxMo: 2, guide: true };
 const STORE = 'wcc-options-v2';
 // Steam collection page frame: 948 x 470, image fitted to width and aligned to the top.
 const STEAM_RATIO = 470 / 948;
+// Steam draws the collection title in a 74.33px bar (rgba(27,27,27,.8)) over the top of that 948px-wide frame.
+const TITLE_RATIO = 74.33 / 948;
 // 1 MB = 1,000,000 bytes: the stricter reading, so a "2 MB" file is under 2 MB whichever definition an uploader uses.
 const MB = 1e6;
 let opts = { ...DEFAULTS };
@@ -179,12 +192,18 @@ try { Object.assign(opts, JSON.parse(localStorage.getItem(STORE) || '{}')); } ca
 
 const inputs = [...document.querySelectorAll('[data-opt]')];
 function syncInputs(except) {
-  for (const el of inputs) if (el !== except) el.value = opts[el.dataset.opt];
+  for (const el of inputs) {
+    if (el === except) continue;
+    if (el.type === 'checkbox') el.checked = !!opts[el.dataset.opt];
+    else el.value = opts[el.dataset.opt];
+  }
+  $('#topColorRow').hidden = opts.layout !== 'below';
 }
 for (const el of inputs) {
-  el.addEventListener('input', () => {
+  el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', () => {
     const k = el.dataset.opt;
-    if (typeof DEFAULTS[k] === 'number') {
+    if (el.type === 'checkbox') opts[k] = el.checked;
+    else if (typeof DEFAULTS[k] === 'number') {
       const v = parseFloat(el.value);
       if (!Number.isFinite(v)) return;
       opts[k] = v;
@@ -202,6 +221,7 @@ function eff() { // bounded settings, to avoid absurd canvases
     taille: clamp(Math.round(opts.taille) || DEFAULTS.taille, 50, 8000), angle: opts.angle || 0,
     maxMo: Math.max(0, opts.maxMo || 0),
     banW: clamp(Math.round(opts.banW) || DEFAULTS.banW, 50, 8000), banH: clamp(Math.round(opts.banH) || DEFAULTS.banH, 50, 8000),
+    layout: opts.layout === 'below' ? 'below' : 'overlap', topColor: opts.topColor || DEFAULTS.topColor,
     slant: clamp(opts.slant || 0, -15, 15),
     banMaxMo: Math.max(0, opts.banMaxMo || 0),
   };
@@ -375,32 +395,52 @@ function renderBanner(f, o) {
   const [cv, ctx] = newCanvas(W, H);
   const n = items.length;
 
-  // Separator i crosses the vertical middle at x = i*W/n (rounded so strips touch exactly) and leans by `slant`:
-  // positive = top leans right. Strips have equal width along the middle line.
+  // "below" layout: the images start under Steam's title bar, which then sits over a plain band.
+  const top = o.layout === 'below' ? Math.min(H - 1, Math.round(W * TITLE_RATIO)) : 0;
+  if (top > 0) { ctx.fillStyle = o.topColor; ctx.fillRect(0, 0, W, top); }
+
+  // Separator i crosses the middle of the image area at x = i*W/n (rounded so strips touch exactly) and leans
+  // by `slant`: positive = top leans right. Strips have equal width along that middle line.
   const t = Math.tan(rad(o.slant));
+  const midY = (top + H) / 2;
   const mid = i => Math.round(i * W / n);
-  const xAt = (i, y) => i <= 0 ? -W : i >= n ? 2 * W : mid(i) + (H / 2 - y) * t;
+  const xAt = (i, y) => i <= 0 ? -W : i >= n ? 2 * W : mid(i) + (midY - y) * t;
 
   items.forEach((it, i) => {
     // Strip polygon between separators i and i+1; the right edge overlaps the next strip by 1px
     // (painted over by it) so antialiased edges leave no seam.
     const ov = i < n - 1 ? 1 : 0;
-    const l0 = xAt(i, 0), l1 = xAt(i, H), r0 = xAt(i + 1, 0) + ov, r1 = xAt(i + 1, H) + ov;
+    const l0 = xAt(i, top), l1 = xAt(i, H), r0 = xAt(i + 1, top) + ov, r1 = xAt(i + 1, H) + ov;
     ctx.save();
-    ctx.beginPath(); ctx.moveTo(l0, 0); ctx.lineTo(r0, 0); ctx.lineTo(r1, H); ctx.lineTo(l1, H); ctx.closePath();
+    ctx.beginPath(); ctx.moveTo(l0, top); ctx.lineTo(r0, top); ctx.lineTo(r1, H); ctx.lineTo(l1, H); ctx.closePath();
     ctx.clip();
     const x0 = Math.max(0, Math.min(l0, l1)), x1 = Math.min(W, Math.max(r0, r1));
-    drawCover(ctx, it.img, { x: x0, y: 0, w: x1 - x0, h: H });
+    drawCover(ctx, it.img, { x: x0, y: top, w: x1 - x0, h: H - top });
     ctx.restore();
   });
 
-  if (bord > 0 && n > 1) { // separators only between strips, extended past the edges
+  if (bord > 0 && n > 1) { // separators only between strips, extended past the bottom edge (and the top one when full height)
     ctx.strokeStyle = o.couleur; ctx.lineWidth = bord;
+    const y0 = top > 0 ? top : -bord;
     ctx.beginPath();
-    for (let i = 1; i < n; i++) { ctx.moveTo(xAt(i, -bord), -bord); ctx.lineTo(xAt(i, H + bord), H + bord); }
+    for (let i = 1; i < n; i++) { ctx.moveTo(xAt(i, y0), y0); ctx.lineTo(xAt(i, H + bord), H + bord); }
     ctx.stroke();
   }
   return cv;
+}
+
+// Preview only: Steam's collection title bar, drawn over the top of the banner as it appears on the page
+function drawTitleGuide(cv) {
+  const ctx = cv.getContext('2d'), h = cv.width * TITLE_RATIO;
+  ctx.save();
+  ctx.fillStyle = 'rgba(27,27,27,.8)'; ctx.fillRect(0, 0, cv.width, h);
+  ctx.fillStyle = 'rgba(255,255,255,.9)';
+  ctx.font = `${Math.round(h * 0.36)}px system-ui, "Segoe UI", sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Collection title (Steam overlay)', h * 0.3, h / 2);
+  ctx.setLineDash([6, 5]); ctx.strokeStyle = '#5aa9e6'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(0, h); ctx.lineTo(cv.width, h); ctx.stroke();
+  ctx.restore();
 }
 
 // ---------- Previews ----------
@@ -429,6 +469,7 @@ function renderPreviews() {
     ctx.setLineDash([8, 6]); ctx.strokeStyle = '#e8b25c'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(0, cut); ctx.lineTo(ban.width, cut); ctx.stroke();
   }
+  if (opts.guide) drawTitleGuide(ban);
   $('#banStage').replaceChildren(ban);
 }
 
